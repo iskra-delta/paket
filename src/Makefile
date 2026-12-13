@@ -10,6 +10,8 @@ FLOPPY := $(BIN_DIR)/fddb.img
 PLATFORM := cpm3
 XCC := xcc
 XAS := xas
+PYTHON := python3
+PROLOGUE_FIX := $(ROOT)/tools/fix_xcc_prologue.py
 # The supplied hand-written libraries implement xcc 2.3.2's sdcccall(1) ABI.
 CFLAGS := --platform $(PLATFORM) -std=c11 -Os --sdcccall 1 \
 	-Wall -Wextra \
@@ -65,41 +67,18 @@ all: $(TARGET) $(FLOPPY)
 # from silently reusing incompatible .rel objects in an incremental build.
 $(OBJECTS): $(ROOT)/src/Makefile $(PROJECT_HEADERS) $(SQUID_HEADERS)
 
-$(BUILD_DIR)/application.rel: $(ROOT)/src/application.c | $(BUILD_DIR)
-	$(XCC) $(CFLAGS) -c -o $@ $<
+# xcc stores register arguments into the IX frame before it reserves the
+# frame, so an interrupt in between overwrites them.  Compile to assembly,
+# move each reservation ahead of the stores, then assemble the result.
+C_OBJECTS := $(patsubst $(ROOT)/src/%.c,$(BUILD_DIR)/%.rel,$(PROJECT_SOURCES))
 
-$(BUILD_DIR)/client_z80.rel: $(ROOT)/src/client_z80.c | $(BUILD_DIR)
-	$(XCC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/command.rel: $(ROOT)/src/command.c | $(BUILD_DIR)
-	$(XCC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/file.rel: $(ROOT)/src/file.c | $(BUILD_DIR)
-	$(XCC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/main.rel: $(ROOT)/src/main.c | $(BUILD_DIR)
-	$(XCC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/messages.rel: $(ROOT)/src/messages.c | $(BUILD_DIR)
-	$(XCC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/output.rel: $(ROOT)/src/output.c | $(BUILD_DIR)
-	$(XCC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/partner_io.rel: $(ROOT)/src/partner_io.c | $(BUILD_DIR)
-	$(XCC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/platform.rel: $(ROOT)/src/platform.c | $(BUILD_DIR)
-	$(XCC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/serial_link.rel: $(ROOT)/src/serial_link.c | $(BUILD_DIR)
-	$(XCC) $(CFLAGS) -c -o $@ $<
+$(C_OBJECTS): $(BUILD_DIR)/%.rel: $(ROOT)/src/%.c $(PROLOGUE_FIX) | $(BUILD_DIR)
+	$(XCC) $(CFLAGS) -S -o $(BUILD_DIR)/$*.xcc.s $<
+	$(PYTHON) $(PROLOGUE_FIX) $(BUILD_DIR)/$*.xcc.s $(BUILD_DIR)/$*.s
+	$(XCC) $(CFLAGS) -c -o $@ $(BUILD_DIR)/$*.s
 
 $(BUILD_DIR)/serial_isr.rel: $(ROOT)/src/serial_isr.s | $(BUILD_DIR)
 	$(XAS) $(ASFLAGS) -o $@ $<
-
-$(BUILD_DIR)/timebase.rel: $(ROOT)/src/timebase.c | $(BUILD_DIR)
-	$(XCC) $(CFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/squid_state.rel: $(LIBSQUID_DIR)/lib/squid/z80/state.s | $(BUILD_DIR)
 	$(XAS) --mode=sdcc -I$(LIBSQUID_DIR)/lib/squid/z80 \
